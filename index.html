@@ -36,7 +36,7 @@ label{display:block;margin:8px 0 3px;font-size:13px;color:var(--mu)}
 // 1) Ключ Яндекс Карт: developer.tech.yandex.ru -> «JavaScript API и HTTP Геокодер»
 // 2) Supabase: Project Settings -> API (Project URL и anon public key). Можно оставить пустым — тогда данные только в браузере.
 const YM_KEY="24256f95-5d93-4d6a-83bc-e92a7f540a39";
-const SUPABASE_URL="ВСТАВЬ_URL_ПРОЕКТА", SUPABASE_KEY="ВСТАВЬ_ANON_KEY";
+const SUPABASE_URL="https://oiewxxrdmgbplleamsiw.supabase.co", SUPABASE_KEY="sb_publishable_ToIIjgjVnVlzxYmOVBJg8A_-5Q3eLhl";
 
 const sb=(SUPABASE_URL.startsWith("https://")&&window.supabase)?window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY):null;
 const KEY="velo-routes-v1", C=[59.2205,39.8915], MAX=10, MAXS=60;
