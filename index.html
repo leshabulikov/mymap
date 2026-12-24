@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ВелоМаршруты — Вологда</title>
+<style>
+:root{--bg:#f5f6f1;--card:#fff;--tx:#1d2a22;--mu:#66736b;--ac:#1f8a4c;--ac2:#e8f4ec;--bd:#dde3dc;--sg:#d9822b}
+@media(prefers-color-scheme:dark){:root{--bg:#141a16;--card:#1d2620;--tx:#e8efe9;--mu:#95a39a;--ac:#4cc27d;--ac2:#223a2b;--bd:#2f3d34;--sg:#f0a050}}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+#app{display:grid;grid-template-columns:370px 1fr;height:100%}
+#side{overflow:auto;padding:14px;border-right:1px solid var(--bd);background:var(--bg)}
+#map{height:100%}
+@media(max-width:760px){#app{grid-template-columns:1fr;grid-template-rows:45% 1fr}#map{order:-1}#side{border:0}}
+h1{font-size:18px;margin:0}h2{font-size:16px;margin:12px 0 6px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:10px;margin-bottom:10px}
+button,.btn{font:inherit;border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:8px;padding:6px 11px;cursor:pointer;text-decoration:none;display:inline-block}
+button.p{background:var(--ac);border-color:var(--ac);color:#fff}
+.ri{padding:9px;border:1px solid var(--bd);border-radius:10px;margin-bottom:7px;cursor:pointer;background:var(--card)}
+.ri.on{border-color:var(--ac);background:var(--ac2)}.ri b{display:block}
+.mu{color:var(--mu);font-size:13px}
+input,textarea{font:inherit;width:100%;padding:6px 8px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx)}
+label{display:block;margin:8px 0 3px;font-size:13px;color:var(--mu)}
+.pt{display:grid;grid-template-columns:22px 1fr auto auto;gap:6px;align-items:center;margin:6px 0}
+.n{width:22px;height:22px;border-radius:50%;background:var(--ac);color:#fff;text-align:center;font-size:12px;line-height:22px}.n.s{background:var(--sg)}
+.stats{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.stats div{background:var(--ac2);border-radius:8px;padding:5px 10px}.stats b{font-size:17px;display:block}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.tabs{display:flex;gap:6px;margin-bottom:10px}.tab{flex:1}.tab.on{background:var(--ac);border-color:var(--ac);color:#fff}
+.ph{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.ph img{height:90px;border-radius:8px;cursor:pointer}.th{position:relative}.th button{position:absolute;top:2px;right:2px;padding:0 6px}
+.lb{position:fixed;inset:0;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;z-index:9999}.lb img{max-width:94%;max-height:90%;border-radius:8px}
+</style></head><body>
+<div id="app"><aside id="side"></aside><div id="map"></div></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+// === НАСТРОЙКА ===
+// 1) Ключ Яндекс Карт: developer.tech.yandex.ru -> «JavaScript API и HTTP Геокодер»
+// 2) Supabase: Project Settings -> API (Project URL и anon public key). Можно оставить пустым — тогда данные только в браузере.
+const YM_KEY="24256f95-5d93-4d6a-83bc-e92a7f540a39";
+const SUPABASE_URL="ВСТАВЬ_URL_ПРОЕКТА", SUPABASE_KEY="ВСТАВЬ_ANON_KEY";
+
+const sb=(SUPABASE_URL.startsWith("https://")&&window.supabase)?window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY):null;
+const KEY="velo-routes-v1", C=[59.2205,39.8915], MAX=10, MAXS=60;
+const KIND={bike:{ico:"🚲",name:"Вело",speed:15,word:"Веломаршрут"},sup:{ico:"🏄",name:"САП-борд",speed:4,word:"САП-маршрут"}};
+let map,tab="bike",routes=[],sel=null,draft=null,shared=null,user=null,opened=0,tm,tok=0,marks=[],mr=null,pl=null;
+const h=(t,a={},...k)=>{const e=document.createElement(t);for(const x in a){if(x==="on")for(const v in a.on)e.addEventListener(v,a.on[v]);else if(x==="class")e.className=a[x];else e.setAttribute(x,a[x])}k.flat().forEach(c=>e.append(c));return e};
+const esc=s=>String(s==null?"":s).replace(/[<>&"']/g,c=>({"<":"&lt;",">":"&gt;","&":"&amp;",'"':"&quot;","'":"&#39;"}[c]));
+const hav=(a,b)=>{const r=Math.PI/180,x=Math.sin((b[0]-a[0])*r/2)**2+Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin((b[1]-a[1])*r/2)**2;return 12742*Math.asin(Math.sqrt(x))};
+const len=g=>g.reduce((s,p,i)=>i?s+hav(g[i-1],p):0,0);
+const fmt=k=>k.toFixed(1).replace(".",",")+" км";
+const mins=(k,kind)=>{const m=Math.round(k/KIND[kind||"bike"].speed*60);return m<60?m+" мин":Math.floor(m/60)+" ч "+(m%60)+" мин"};
+try{routes=JSON.parse(localStorage.getItem(KEY))||[]}catch(e){}
+routes.forEach(r=>r.kind=r.kind||"bike");
+const persist=()=>{try{localStorage.setItem(KEY,JSON.stringify(routes));return true}catch(e){return false}};
+const $=id=>document.getElementById(id);
+
+/* ---------- карта ---------- */
+function drawMarks(pts){
+  marks.forEach(m=>map.geoObjects.remove(m));
+  marks=pts.map((p,i)=>{
+    const m=new ymaps.Placemark([p.lat,p.lng],{iconContent:String(i+1),hintContent:esc(p.name||"Точка "+(i+1)),
+      balloonContentHeader:esc((p.name||"Точка "+(i+1))+(p.sight?" ★":"")),balloonContentBody:esc(p.note)},
+      {preset:p.sight?"islands#orangeCircleIcon":"islands#greenCircleIcon"});
+    map.geoObjects.add(m);return m;
+  });
+}
+function clearRoute(){tok++;if(mr){map.geoObjects.remove(mr);mr=null}if(pl){map.geoObjects.remove(pl);pl=null}}
+// Маршрут по велодорогам строится на лету и НЕ сохраняется (условия бесплатного API)
+function drawRoute(pts,snap,fit,cb){
+  clearRoute();const my=tok,c=pts.map(p=>[p.lat,p.lng]);
+  const fitTo=()=>{if(!fit||!c.length)return;if(c.length===1)map.setCenter(c[0],13);else map.setBounds(ymaps.util.bounds.fromPoints(c),{checkZoomRange:true,zoomMargin:50})};
+  const straight=()=>{
+    if(c.length>1){pl=new ymaps.Polyline(c,{},{strokeColor:"#1f8a4c",strokeWidth:5,strokeOpacity:.85});map.geoObjects.add(pl)}
+    if(cb)cb(len(c));fitTo();
+  };
+  if(c.length<2||!snap){straight();return}
+  mr=new ymaps.multiRouter.MultiRoute({referencePoints:c,params:{routingMode:"bicycle",results:1}},
+    {wayPointVisible:false,boundsAutoApply:!!fit,routeActiveStrokeColor:"#1f8a4c",routeActiveStrokeWidth:5,routeActiveStrokeStyle:"solid"});
+  map.geoObjects.add(mr);
+  mr.model.events.add("requestsuccess",()=>{if(my!==tok)return;const r=mr.getActiveRoute();if(r&&cb)cb(r.properties.get("distance").value/1000)});
+  mr.model.events.add("requestfail",()=>{if(my!==tok)return;map.geoObjects.remove(mr);mr=null;straight()});
+}
+
+/* ---------- данные ---------- */
+const enc=r=>btoa(unescape(encodeURIComponent(JSON.stringify({k:r.kind||"bike",t:r.title,a:r.author,d:r.desc,p:r.points.map(p=>[p.lat,p.lng,p.name,p.sight?1:0,p.note||""])}))));
+const dec=s=>{const o=JSON.parse(decodeURIComponent(escape(atob(s))));return{id:"shared",kind:o.k||"bike",title:o.t,author:o.a,desc:o.d,photos:[],points:o.p.map(p=>({lat:p[0],lng:p[1],name:p[2],sight:!!p[3],note:p[4]}))}};
+const big=src=>{const o=h("div",{class:"lb",on:{click:()=>o.remove()}},h("img",{src,alt:""}));document.body.append(o)};
+const shrink=f=>new Promise((res,rej)=>{const fr=new FileReader();fr.onerror=rej;fr.onload=()=>{const i=new Image();i.onerror=rej;i.onload=()=>{const k=Math.min(1,1000/Math.max(i.width,i.height)),c=document.createElement("canvas");c.width=i.width*k;c.height=i.height*k;c.getContext("2d").drawImage(i,0,0,c.width,c.height);res(c.toDataURL("image/jpeg",.75))};i.src=fr.result};fr.readAsDataURL(f)});
+
+async function loadRoutes(){
+  const {data,error}=await sb.from("routes").select("id,title,author,descr,points,photos,user_id,kind").order("created_at",{ascending:false});
+  if(error){console.error(error);return}
+  routes=data.map(r=>({kind:r.kind||"bike",id:r.id,title:r.title,author:r.author,desc:r.descr,points:r.points,photos:r.photos||[],uid:r.user_id}));
+  const m=location.hash.match(/^#route=(.+)$/);
+  if(m&&!opened){opened=1;const r=routes.find(x=>x.id===m[1]);if(r){open(r);return}}
+  render();
+}
+async function initAuth(){
+  if(!sb)return;
+  routes=[];render();
+  const {data}=await sb.auth.getSession();user=data.session?data.session.user:null;
+  sb.auth.onAuthStateChange((_e,ses)=>{user=ses?ses.user:null;render()});
+  await loadRoutes();
+}
+async function saveRemote(r,msg){
+  msg.textContent="Сохраняю…";
+  try{
+    const urls=[];
+    for(let i=0;i<r.photos.length;i++){
+      const b=await (await fetch(r.photos[i])).blob(),path=user.id+"/"+Date.now()+"-"+i+".jpg";
+      const up=await sb.storage.from("photos").upload(path,b,{contentType:"image/jpeg"});
+      if(up.error)throw up.error;
+      urls.push(sb.storage.from("photos").getPublicUrl(path).data.publicUrl);
+    }
+    const {data,error}=await sb.from("routes").insert({kind:r.kind,title:r.title,author:r.author,descr:r.desc,points:r.points,geom:[],photos:urls}).select().single();
+    if(error)throw error;
+    draft=null;await loadRoutes();open(routes.find(x=>x.id===data.id)||routes[0]);
+  }catch(e){msg.textContent="Не удалось сохранить: "+(e.message||e)}
+}
+
+/* ---------- интерфейс ---------- */
+function authBar(){
+  if(!sb)return h("div",{class:"mu",style:"margin-bottom:8px"},"Режим без базы: маршруты хранятся только в этом браузере.");
+  if(user)return h("div",{class:"mu",style:"margin-bottom:8px"},"Вход: "+user.email+" ",h("button",{on:{click:()=>sb.auth.signOut()}},"Выйти"));
+  const i=h("input",{id:"em",type:"email",placeholder:"email для входа"}),m=h("div",{class:"mu"},"Смотреть можно без входа. Чтобы добавлять маршруты, войди по ссылке из письма.");
+  return h("div",{class:"card"},i,h("div",{class:"row"},h("button",{class:"p",on:{click:async()=>{
+    const {error}=await sb.auth.signInWithOtp({email:i.value.trim(),options:{emailRedirectTo:location.href.split("#")[0]}});
+    m.textContent=error?"Ошибка: "+error.message:"Письмо отправлено. Открой ссылку из него."}}},"Войти")),m);
+}
+function tabsBar(){
+  return h("div",{class:"tabs"},Object.keys(KIND).map(k=>h("button",{class:"tab"+(k===tab?" on":""),on:{click:()=>{tab=k;sel=null;shared=null;drawMarks([]);clearRoute();render()}}},KIND[k].ico+" "+KIND[k].name)));
+}
+function render(){
+  const s=$("side");s.replaceChildren();
+  s.append(h("div",{class:"top"},h("h1",{},"Маршруты"),h("button",{class:"p",on:{click:()=>{
+    if(sb&&!user){const e=$("em");if(e)e.focus();return}
+    draft={kind:tab,title:"",author:"",desc:"",points:[],photos:[],snap:true,km:0};sel=null;shared=null;drawMarks([]);clearRoute();render()}}},"+ Маршрут")));
+  s.append(authBar());
+  if(draft)return panelDraft(s);
+  s.append(tabsBar());
+  if(shared)s.append(detail(shared,true));
+  const list=routes.filter(r=>r.kind===tab);
+  if(!list.length&&!shared)s.append(h("p",{class:"mu"},"В этой вкладке пока нет маршрутов. Нажми «+ Маршрут» и кликай по карте."));
+  list.forEach(r=>s.append(h("div",{class:"ri"+(r.id===sel?" on":""),on:{click:()=>open(r)}},h("b",{},r.title),h("span",{class:"mu"},r.points.length+" точек · "+(r.author||"аноним")))));
+  if(sel){const r=routes.find(x=>x.id===sel);if(r)s.append(detail(r,false))}
+}
+const setKm=(k,kind)=>{const a=$("dkm"),b=$("dtm");if(a)a.textContent=fmt(k);if(b)b.textContent=mins(k,kind)};
+function open(r){tab=r.kind||"bike";sel=r.id;shared=null;draft=null;drawMarks(r.points);render();drawRoute(r.points,tab!=="sup",true,k=>setKm(k,tab))}
+
+function detail(r,isShared){
+  const url=location.origin+location.pathname+(sb&&!isShared?"#route="+r.id:"#r="+enc(r)),e=encodeURIComponent,tx=KIND[r.kind||"bike"].word+" «"+r.title+"»";
+  const d=h("div",{class:"card"},h("h2",{style:"margin-top:0"},r.title),h("div",{class:"mu"},"Автор: "+(r.author||"аноним")),
+    h("div",{class:"stats"},h("div",{},h("b",{id:"dkm"},"…"),"длина"),h("div",{},h("b",{id:"dtm"},"…"),"≈ "+KIND[r.kind||"bike"].speed+" км/ч"),h("div",{},h("b",{},String(r.points.length)),"точек"),h("div",{},h("b",{},String(r.points.filter(p=>p.sight).length)),"★ мест")));
+  if(r.photos&&r.photos.length)d.append(h("div",{class:"ph"},r.photos.map(src=>h("img",{src,alt:"Фото",on:{click:()=>big(src)}}))));
+  if(r.desc)d.append(h("p",{},r.desc));
+  r.points.forEach((p,i)=>d.append(h("div",{class:"mu"},(i+1)+". "+(p.name||"Точка")+(p.sight?" ★ "+(p.note||""):""))));
+  const row=h("div",{class:"row"},
+    h("a",{class:"btn",href:"https://t.me/share/url?url="+e(url)+"&text="+e(tx),target:"_blank",rel:"noopener"},"Telegram"),
+    h("a",{class:"btn",href:"https://vk.com/share.php?url="+e(url)+"&title="+e(tx),target:"_blank",rel:"noopener"},"ВКонтакте"),
+    h("button",{on:{click:async ev=>{try{await navigator.clipboard.writeText(url);ev.target.textContent="Скопировано ✓"}catch(_){prompt("Ссылка:",url)}}}},"Ссылка"));
+  if(isShared&&!sb)row.append(h("button",{class:"p",on:{click:()=>{r.id="r"+Date.now().toString(36);routes.unshift(r);persist();shared=null;sel=r.id;render()}}},"Сохранить себе"));
+  else if(!isShared&&(!sb||(user&&r.uid===user.id)))row.append(h("button",{on:{click:()=>{if(confirm("Удалить маршрут?")){
+    if(sb){sb.from("routes").delete().eq("id",r.id).then(()=>loadRoutes())}else{routes=routes.filter(x=>x.id!==r.id);persist()}
+    sel=null;drawMarks([]);clearRoute();render()}}}},"Удалить"));
+  d.append(row);return d;
+}
+
+function stats(){const el=$("dst");if(el)el.textContent=fmt(draft.km||0)+" · "+mins(draft.km||0,draft.kind)+" · точек: "+draft.points.length}
+function rebuild(){
+  clearTimeout(tm);
+  tm=setTimeout(()=>{if(draft)drawRoute(draft.points,draft.snap&&draft.kind!=="sup",false,k=>{if(draft){draft.km=k;stats()}})},400);
+}
+function panelDraft(s){
+  const d=draft,card=h("div",{class:"card"}),msg=h("div",{class:"mu",id:"dmsg"}),box=h("div",{class:"ph"});
+  card.append(h("h2",{style:"margin-top:0"},"Новый "+(d.kind==="sup"?"САП-маршрут":"веломаршрут")),h("div",{class:"mu"},d.kind==="sup"?"Кликай по карте вдоль воды, повторяя изгибы реки или берега: линия идёт по прямым между точками (до "+MAXS+"). Для обзора воды переключи карту на «Спутник». ★ — интересное место: спуск, остров, красивый вид.":"Кликай по карте — ставь точки по порядку (до "+MAX+"). ★ — достопримечательность."),
+    h("label",{},"Название"),h("input",{value:d.title,on:{input:e=>d.title=e.target.value}}),
+    h("label",{},"Твоё имя"),h("input",{value:d.author,on:{input:e=>d.author=e.target.value}}),
+    h("label",{},"Описание"),h("textarea",{rows:2,on:{input:e=>d.desc=e.target.value}},d.desc),
+    d.kind==="sup"?"":h("label",{style:"display:flex;gap:6px;align-items:center;color:inherit"},h("input",{type:"checkbox",style:"width:auto",...(d.snap?{checked:""}:{}),on:{change:e=>{d.snap=e.target.checked;rebuild()}}}),"Вести по велодорогам (автопостроение)"),
+    h("div",{class:"stats"},h("div",{id:"dst"},"")));
+  d.points.forEach((p,i)=>card.append(h("div",{},
+    h("div",{class:"pt"},h("span",{class:"n"+(p.sight?" s":"")},String(i+1)),
+      h("input",{placeholder:"Название точки",value:p.name,on:{input:e=>p.name=e.target.value,change:()=>drawMarks(d.points)}}),
+      h("label",{style:"margin:0;display:flex;gap:3px;align-items:center"},h("input",{type:"checkbox",style:"width:auto",...(p.sight?{checked:""}:{}),on:{change:e=>{p.sight=e.target.checked;drawMarks(d.points);render()}}}),"★"),
+      h("button",{on:{click:()=>{d.points.splice(i,1);drawMarks(d.points);render();rebuild()}}},"✕")),
+    p.sight?h("input",{placeholder:"Чем интересно место?",value:p.note,style:"margin:0 0 4px 28px;width:calc(100% - 28px)",on:{input:e=>p.note=e.target.value,change:()=>drawMarks(d.points)}}):"")));
+  const dr=()=>box.replaceChildren(...d.photos.map((src,i)=>h("div",{class:"th"},h("img",{src,alt:""}),h("button",{on:{click:()=>{d.photos.splice(i,1);dr()}}},"✕"))));
+  card.append(h("label",{},"Фото (до 4)"),h("input",{type:"file",accept:"image/*",multiple:"",on:{change:async e=>{
+    for(const f of [...e.target.files].slice(0,4-d.photos.length)){try{d.photos.push(await shrink(f))}catch(_){msg.textContent="Не удалось прочитать фото"}}
+    e.target.value="";dr()}}}),msg,box);dr();
+  card.append(h("div",{class:"row"},h("button",{class:"p",on:{click:()=>{
+    if(!d.title.trim()||d.points.length<2){msg.textContent="Нужны название и минимум 2 точки.";return}
+    const r={kind:d.kind,id:"r"+Date.now().toString(36),title:d.title.trim(),author:d.author.trim(),desc:d.desc.trim(),points:d.points,photos:d.photos};
+    if(sb){saveRemote(r,msg);return}
+    routes.unshift(r);if(!persist()){r.photos=[];persist();alert("Фото не поместились в память браузера и не сохранены.")}
+    draft=null;open(r)}}},"Сохранить"),h("button",{on:{click:()=>{draft=null;drawMarks([]);clearRoute();render()}}},"Отмена")));
+  s.append(card);stats();
+}
+
+/* ---------- запуск ---------- */
+function init(){
+  map=new ymaps.Map("map",{center:C,zoom:10,controls:["zoomControl","geolocationControl","typeSelector"]});
+  map.events.add("click",e=>{
+    if(!draft)return;
+    const lim=draft.kind==="sup"?MAXS:MAX;
+    if(draft.points.length>=lim){const m=$("dmsg");if(m)m.textContent="Максимум "+lim+" точек.";return}
+    const c=e.get("coords");
+    draft.points.push({lat:+c[0].toFixed(5),lng:+c[1].toFixed(5),name:"",sight:false,note:""});
+    drawMarks(draft.points);render();rebuild();
+  });
+  render();initAuth();
+  if(location.hash.startsWith("#r=")){
+    try{shared=dec(location.hash.slice(3));tab=shared.kind;drawMarks(shared.points);render();drawRoute(shared.points,tab!=="sup",true,k=>setKm(k,tab))}catch(e){}
+  }
+}
+const s=document.createElement("script");
+s.src="https://api-maps.yandex.ru/2.1/?apikey="+encodeURIComponent(YM_KEY)+"&lang=ru_RU";
+s.onload=()=>ymaps.ready(init);
+s.onerror=()=>{$("side").textContent="Не удалось загрузить Яндекс Карты. Проверь ключ и интернет."};
+document.head.append(s);
+</script></body></html>
